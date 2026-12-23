@@ -66,7 +66,7 @@ export function parseTransaction(
   };
 }
 
-function parseAmount(valor: unknown): bigint | null {
+export function parseAmount(valor: unknown): bigint | null {
   if (typeof valor === "string") return parseAmountString(valor);
   if (typeof valor === "number") return parseAmountNumber(valor);
   return null;
@@ -96,7 +96,7 @@ function parseAmountNumber(valor: number): bigint | null {
   return BigInt(rounded);
 }
 
-function isCivilDate(value: string): boolean {
+export function isCivilDate(value: string): boolean {
   const match = DATE_PATTERN.exec(value);
   if (!match) return false;
   const year = Number(match[1]);
@@ -110,7 +110,7 @@ function isCivilDate(value: string): boolean {
   );
 }
 
-function todayInSaoPaulo(now: Date): string {
+export function todayInSaoPaulo(now: Date): string {
   return new Intl.DateTimeFormat("en-CA", {
     timeZone: "America/Sao_Paulo",
     year: "numeric",
