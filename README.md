@@ -11,6 +11,12 @@ Há um único dono. O `MCP_ACCESS_SECRET` autentica as chamadas e identifica de 
 | `buscar_saldo` | Soma o histórico. Com `ate` (`YYYY-MM-DD`), soma até essa data, inclusive. |
 | `listar_transacoes` | Até 50 lançamentos, do mais recente ao mais antigo. Filtros opcionais: `de`, `ate`, `tipo` (`entrada` ou `saida`) e `limite` (1–50). |
 | `adicionar_transacao` | Registra uma entrada ou saída (`tipo`, `valor`, `descricao`, `data`). |
+| `cadastrar_parcelamento` | Cadastra um plano e gera as parcelas mensais (`descricao`, `quantidade`, `valor`, `primeira_data`). |
+| `cadastrar_compromisso` | Cadastra um avulso (`descricao`, `valor`, `vencimento`). |
+| `cadastrar_recorrencia` | Cadastra uma conta mensal (`descricao`, `valor`, `dia`, `inicio`). |
+| `encerrar_recorrencia` | Encerra a recorrência; meses já gerados em aberto permanecem. |
+| `prever_mes` | Soma o que está em aberto no mês. Sem `mes`, usa o próximo mês civil. |
+| `pagar_compromisso` | Marca o compromisso como pago e grava a saída (`id`, `data` opcional). |
 
 Filtro, ordenação e agregação acontecem no SQL. A resposta traz só o recorte pedido.
 
