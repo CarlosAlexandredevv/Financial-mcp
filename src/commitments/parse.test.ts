@@ -43,9 +43,31 @@ test("prever_mes sem mes usa o próximo mês", () => {
   });
 });
 
+test("prever_mes com mes vazio usa o próximo mês", () => {
+  assert.deepEqual(
+    parseForecast({ mes: "" }, new Date("2026-12-23T15:00:00Z")),
+    {
+      ok: true,
+      mes: "2027-01",
+    },
+  );
+});
+
 test("pagar sem data usa hoje em Sao Paulo", () => {
   const result = parsePay(
     { id: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa" },
+    new Date("2026-12-23T15:00:00Z"),
+  );
+  assert.deepEqual(result, {
+    ok: true,
+    id: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+    data: "2026-12-23",
+  });
+});
+
+test("pagar com data vazia usa hoje em Sao Paulo", () => {
+  const result = parsePay(
+    { id: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", data: "" },
     new Date("2026-12-23T15:00:00Z"),
   );
   assert.deepEqual(result, {
@@ -104,6 +126,22 @@ test("mes inválido é recusado", () => {
     ok: false,
     message: "mes deve estar no formato YYYY-MM.",
   });
+});
+
+test("data de pagamento inválida é recusada", () => {
+  assert.deepEqual(
+    parsePay(
+      {
+        id: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+        data: "2026-13-40",
+      },
+      new Date("2026-12-23T15:00:00Z"),
+    ),
+    {
+      ok: false,
+      message: "data deve estar no formato YYYY-MM-DD e ser um dia válido.",
+    },
+  );
 });
 
 test("quantidade em string de dígitos é aceita", () => {
