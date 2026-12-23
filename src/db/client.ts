@@ -1,15 +1,16 @@
 import "server-only";
-import { neon } from "@neondatabase/serverless";
-import { drizzle as drizzleNeon } from "drizzle-orm/neon-http";
+import { Pool } from "@neondatabase/serverless";
+import { drizzle as drizzleNeon } from "drizzle-orm/neon-serverless";
 import { drizzle as drizzlePostgres, type PostgresJsDatabase } from "drizzle-orm/postgres-js";
 import postgres from "postgres";
 
 import * as schema from "./schema";
 
-type Database = PostgresJsDatabase<typeof schema>;
+export type Database = PostgresJsDatabase<typeof schema>;
 
 const globalForDb = globalThis as unknown as {
   client: ReturnType<typeof postgres> | undefined;
+  pool: Pool | undefined;
   database: Database | undefined;
 };
 
@@ -25,7 +26,7 @@ function getDatabaseUrl() {
   return databaseUrl;
 }
 
-function usesNeonHttp(url: string) {
+function usesNeon(url: string) {
   try {
     return new URL(url).hostname.endsWith("neon.tech");
   } catch {
@@ -36,11 +37,12 @@ function usesNeonHttp(url: string) {
 export function getDatabase() {
   if (!globalForDb.database) {
     const url = getDatabaseUrl();
-    if (usesNeonHttp(url)) {
-      globalForDb.database = drizzleNeon(
-        neon(url, { fetchOptions: { cache: "no-store" } }),
-        { schema },
-      ) as unknown as Database;
+    if (usesNeon(url)) {
+      const pool = new Pool({ connectionString: url });
+      globalForDb.pool = pool;
+      globalForDb.database = drizzleNeon(pool, {
+        schema,
+      }) as unknown as Database;
     } else {
       const client = postgres(url, { prepare: false, max: 10 });
       globalForDb.client = client;
@@ -51,9 +53,18 @@ export function getDatabase() {
   return globalForDb.database;
 }
 
+export async function withTransaction<T>(
+  fn: (tx: Database) => Promise<T>,
+): Promise<T> {
+  return getDatabase().transaction((tx) => fn(tx as unknown as Database));
+}
+
 export async function closeDatabase() {
   const client = globalForDb.client;
+  const pool = globalForDb.pool;
   globalForDb.client = undefined;
+  globalForDb.pool = undefined;
   globalForDb.database = undefined;
   if (client) await client.end({ timeout: 5 });
+  if (pool) await pool.end();
 }
