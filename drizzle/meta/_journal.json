@@ -15,6 +15,13 @@
       "when": 1790634143569,
       "tag": "0001_dashing_thena",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1798064483234,
+      "tag": "0002_legal_bruce_banner",
+      "breakpoints": true
     }
   ]
 }
