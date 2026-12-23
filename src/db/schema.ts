@@ -1,15 +1,29 @@
+import { sql } from "drizzle-orm";
 import {
   bigint,
   date,
   index,
+  integer,
   pgEnum,
   pgTable,
   text,
   timestamp,
+  uniqueIndex,
   uuid,
 } from "drizzle-orm/pg-core";
 
 export const transactionType = pgEnum("transaction_type", ["entrada", "saida"]);
+
+export const commitmentOrigin = pgEnum("commitment_origin", [
+  "parcela",
+  "avulso",
+  "recorrente",
+]);
+export const commitmentStatus = pgEnum("commitment_status", ["aberto", "pago"]);
+export const recurrenceStatus = pgEnum("recurrence_status", [
+  "ativa",
+  "encerrada",
+]);
 
 export const oauthClients = pgTable("oauth_clients", {
   clientId: text("client_id").primaryKey(),
@@ -49,5 +63,66 @@ export const transactions = pgTable(
       table.ownerKey,
       table.occurredOn,
     ),
+  ],
+);
+
+export const installmentPlans = pgTable(
+  "installment_plans",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    ownerKey: text("owner_key").notNull(),
+    description: text("description").notNull(),
+    installmentCount: integer("installment_count").notNull(),
+    amountCents: bigint("amount_cents", { mode: "bigint" }).notNull(),
+    firstDueOn: date("first_due_on", { mode: "string" }).notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true, mode: "date" })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [index("installment_plans_owner_key_idx").on(table.ownerKey)],
+);
+
+export const recurrences = pgTable(
+  "recurrences",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    ownerKey: text("owner_key").notNull(),
+    description: text("description").notNull(),
+    amountCents: bigint("amount_cents", { mode: "bigint" }).notNull(),
+    dueDay: integer("due_day").notNull(),
+    startsOn: date("starts_on", { mode: "string" }).notNull(),
+    status: recurrenceStatus("status").notNull().default("ativa"),
+    endedOn: date("ended_on", { mode: "string" }),
+    createdAt: timestamp("created_at", { withTimezone: true, mode: "date" })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [index("recurrences_owner_key_idx").on(table.ownerKey)],
+);
+
+export const commitments = pgTable(
+  "commitments",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    ownerKey: text("owner_key").notNull(),
+    planId: uuid("plan_id").references(() => installmentPlans.id),
+    recurrenceId: uuid("recurrence_id").references(() => recurrences.id),
+    installmentNumber: integer("installment_number"),
+    origin: commitmentOrigin("origin").notNull(),
+    description: text("description").notNull(),
+    amountCents: bigint("amount_cents", { mode: "bigint" }).notNull(),
+    dueOn: date("due_on", { mode: "string" }).notNull(),
+    status: commitmentStatus("status").notNull().default("aberto"),
+    paidOn: date("paid_on", { mode: "string" }),
+    transactionId: uuid("transaction_id").references(() => transactions.id),
+    createdAt: timestamp("created_at", { withTimezone: true, mode: "date" })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [
+    index("commitments_owner_key_due_on_idx").on(table.ownerKey, table.dueOn),
+    uniqueIndex("commitments_recurrence_due_uidx")
+      .on(table.recurrenceId, table.dueOn)
+      .where(sql`${table.recurrenceId} is not null`),
   ],
 );
