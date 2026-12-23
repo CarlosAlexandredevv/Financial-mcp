@@ -4,6 +4,28 @@ import { z } from "zod";
 import type { BalanceLoader } from "@/balance/balance";
 import { buscarSaldo } from "@/balance/balance";
 import { getBalance } from "@/balance/get-balance";
+import {
+  createInstallmentPlan,
+  createOneOff,
+  createRecurrence,
+  endRecurrence,
+  forecastMonth,
+  payCommitment,
+} from "@/commitments/store";
+import {
+  cadastrarCompromisso,
+  cadastrarParcelamento,
+  cadastrarRecorrencia,
+  encerrarRecorrencia,
+  pagarCompromisso,
+  preverMes,
+  type EndRecurrenceLoader,
+  type ForecastLoader,
+  type InstallmentPlanLoader,
+  type OneOffLoader,
+  type PayLoader,
+  type RecurrenceLoader,
+} from "@/commitments/tools";
 import { addTransaction } from "@/transactions/add-transaction";
 import { getTransactions } from "@/transactions/get-transactions";
 import type { TransactionsLoader } from "@/transactions/list-transactions";
@@ -17,10 +39,25 @@ const GENERIC_WRITE_ERROR = "Não foi possível registrar o lançamento.";
 
 export function createFinancialMcpServer(
   ownerKey: string,
-  deps: { loadBalance?: BalanceLoader; loadTransactions?: TransactionsLoader } = {},
+  deps: {
+    loadBalance?: BalanceLoader;
+    loadTransactions?: TransactionsLoader;
+    createInstallmentPlan?: InstallmentPlanLoader;
+    createOneOff?: OneOffLoader;
+    createRecurrence?: RecurrenceLoader;
+    endRecurrence?: EndRecurrenceLoader;
+    forecastMonth?: ForecastLoader;
+    payCommitment?: PayLoader;
+  } = {},
 ) {
   const loadBalance = deps.loadBalance ?? getBalance;
   const loadTransactions = deps.loadTransactions ?? getTransactions;
+  const loadInstallmentPlan = deps.createInstallmentPlan ?? createInstallmentPlan;
+  const loadOneOff = deps.createOneOff ?? createOneOff;
+  const loadRecurrence = deps.createRecurrence ?? createRecurrence;
+  const loadEndRecurrence = deps.endRecurrence ?? endRecurrence;
+  const loadForecast = deps.forecastMonth ?? forecastMonth;
+  const loadPay = deps.payCommitment ?? payCommitment;
   const server = new McpServer(
     {
       name: "financial-mcp",
@@ -29,7 +66,7 @@ export function createFinancialMcpServer(
     },
     {
       instructions:
-        "Estes registros são as finanças pessoais do dono. Fale em finanças ao consultar o saldo, listar lançamentos e registrar entradas ou saídas.",
+        "Estes registros são as finanças pessoais do dono. Fale em finanças ao consultar o saldo, listar lançamentos, registrar entradas ou saídas, cadastrar parcelas, avulsos e recorrências, e prever o mês.",
     },
   );
 
@@ -104,6 +141,91 @@ export function createFinancialMcpServer(
     },
     async (args) =>
       listarTransacoes({ ownerKey, args, load: loadTransactions }),
+  );
+
+  server.registerTool(
+    "cadastrar_parcelamento",
+    {
+      description:
+        "Cadastra um plano de parcelamento e gera as parcelas mensais nas finanças do dono autenticado.",
+      inputSchema: z.object({
+        descricao: z.unknown().optional(),
+        quantidade: z.unknown().optional(),
+        valor: z.unknown().optional(),
+        primeira_data: z.unknown().optional(),
+      }),
+    },
+    async (args) =>
+      cadastrarParcelamento({ ownerKey, args, load: loadInstallmentPlan }),
+  );
+
+  server.registerTool(
+    "cadastrar_compromisso",
+    {
+      description:
+        "Cadastra um compromisso avulso nas finanças do dono autenticado.",
+      inputSchema: z.object({
+        descricao: z.unknown().optional(),
+        valor: z.unknown().optional(),
+        vencimento: z.unknown().optional(),
+      }),
+    },
+    async (args) =>
+      cadastrarCompromisso({ ownerKey, args, load: loadOneOff }),
+  );
+
+  server.registerTool(
+    "cadastrar_recorrencia",
+    {
+      description:
+        "Cadastra uma recorrência mensal nas finanças do dono autenticado.",
+      inputSchema: z.object({
+        descricao: z.unknown().optional(),
+        valor: z.unknown().optional(),
+        dia: z.unknown().optional(),
+        inicio: z.unknown().optional(),
+      }),
+    },
+    async (args) =>
+      cadastrarRecorrencia({ ownerKey, args, load: loadRecurrence }),
+  );
+
+  server.registerTool(
+    "encerrar_recorrencia",
+    {
+      description:
+        "Encerra uma recorrência do dono autenticado. Compromissos já abertos permanecem.",
+      inputSchema: z.object({
+        id: z.unknown().optional(),
+      }),
+    },
+    async (args) =>
+      encerrarRecorrencia({ ownerKey, args, load: loadEndRecurrence }),
+  );
+
+  server.registerTool(
+    "prever_mes",
+    {
+      description:
+        "Prevê o que o dono autenticado vai pagar num mês civil, separado em parcelas, avulsos e recorrentes. Sem mes, usa o próximo mês.",
+      inputSchema: z.object({
+        mes: z.unknown().optional(),
+      }),
+    },
+    async (args) => preverMes({ ownerKey, args, load: loadForecast }),
+  );
+
+  server.registerTool(
+    "pagar_compromisso",
+    {
+      description:
+        "Marca um compromisso do dono autenticado como pago e registra a saída no livro-caixa.",
+      inputSchema: z.object({
+        id: z.unknown().optional(),
+        data: z.unknown().optional(),
+      }),
+    },
+    async (args) => pagarCompromisso({ ownerKey, args, load: loadPay }),
   );
 
   return server;
