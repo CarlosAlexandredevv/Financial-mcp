@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto";
 import test from "node:test";
 import { config } from "dotenv";
 
-import { eq, inArray } from "drizzle-orm";
+import { and, eq, gte, inArray, lte } from "drizzle-orm";
 
 import { closeDatabase, getDatabase } from "../db/client.ts";
 import {
@@ -13,9 +13,13 @@ import {
   transactions,
 } from "../db/schema.ts";
 import { getBalance } from "../balance/get-balance.ts";
+import { monthRange } from "./calendar.ts";
 import {
   createInstallmentPlan,
   createOneOff,
+  createRecurrence,
+  endRecurrence,
+  ensureRecurrenceDues,
   payCommitment,
 } from "./store.ts";
 
@@ -37,6 +41,24 @@ async function deleteByOwners(ownerKeys: string[]) {
     .where(inArray(installmentPlans.ownerKey, ownerKeys));
   await db.delete(recurrences).where(inArray(recurrences.ownerKey, ownerKeys));
   await db.delete(transactions).where(inArray(transactions.ownerKey, ownerKeys));
+}
+
+async function openCommitmentsInMonth(ownerKey: string, mes: string) {
+  const { de, ate } = monthRange(mes);
+  return getDatabase()
+    .select({
+      amountCents: commitments.amountCents,
+      vencimento: commitments.dueOn,
+    })
+    .from(commitments)
+    .where(
+      and(
+        eq(commitments.ownerKey, ownerKey),
+        eq(commitments.status, "aberto"),
+        gte(commitments.dueOn, de),
+        lte(commitments.dueOn, ate),
+      ),
+    );
 }
 
 test("parcelamento gera uma linha por mês só do dono", dbTest, async () => {
@@ -92,5 +114,100 @@ test("pagamento grava saída e o segundo pagamento falha", dbTest, async () => {
     assert.equal(paid.transactionId.length > 0, true);
   } finally {
     await deleteByOwners([ownerKey]);
+  }
+});
+
+test("cadastro gera até o próximo mês e não duplica", dbTest, async () => {
+  const ownerKey = `rec-${randomUUID()}`;
+  const now = new Date("2026-12-23T15:00:00Z");
+  try {
+    const created = await createRecurrence({
+      ownerKey,
+      recurrence: {
+        descricao: "Faculdade",
+        amountCents: 100000n,
+        dia: 10,
+        inicio: "2026-12-23",
+      },
+      now,
+    });
+    assert.deepEqual(
+      created.compromissos.map((row) => row.vencimento),
+      ["2027-01-10"],
+    );
+    await ensureRecurrenceDues({ ownerKey, throughMonth: "2027-01" });
+    const janeiro = await openCommitmentsInMonth(ownerKey, "2027-01");
+    assert.equal(janeiro.length, 1);
+    assert.equal(janeiro[0]?.amountCents, 100000n);
+  } finally {
+    await deleteByOwners([ownerKey]);
+  }
+});
+
+test("encerrar não gera mês posterior e mantém o aberto", dbTest, async () => {
+  const ownerKey = `end-${randomUUID()}`;
+  const now = new Date("2026-12-23T15:00:00Z");
+  try {
+    const created = await createRecurrence({
+      ownerKey,
+      recurrence: {
+        descricao: "Faculdade",
+        amountCents: 100000n,
+        dia: 10,
+        inicio: "2026-12-01",
+      },
+      now,
+    });
+    assert.deepEqual(
+      created.compromissos.map((row) => row.vencimento),
+      ["2026-12-10", "2027-01-10"],
+    );
+    const ended = await endRecurrence({ ownerKey, id: created.id, now });
+    assert.equal(ended.encerradaEm, "2026-12-23");
+    await ensureRecurrenceDues({ ownerKey, throughMonth: "2027-02" });
+    const dezembro = await openCommitmentsInMonth(ownerKey, "2026-12");
+    const janeiro = await openCommitmentsInMonth(ownerKey, "2027-01");
+    const fevereiro = await openCommitmentsInMonth(ownerKey, "2027-02");
+    assert.equal(dezembro.length, 1);
+    assert.equal(dezembro[0]?.amountCents, 100000n);
+    assert.equal(janeiro.length, 1);
+    assert.equal(janeiro[0]?.amountCents, 100000n);
+    assert.equal(fevereiro.length, 0);
+  } finally {
+    await deleteByOwners([ownerKey]);
+  }
+});
+
+test("encerrar id inexistente, de outro dono ou já encerrada falha", dbTest, async () => {
+  const ownerA = `end-a-${randomUUID()}`;
+  const ownerB = `end-b-${randomUUID()}`;
+  const now = new Date("2026-12-23T15:00:00Z");
+  const message = "Não foi possível encerrar a recorrência.";
+  try {
+    const created = await createRecurrence({
+      ownerKey: ownerA,
+      recurrence: {
+        descricao: "Faculdade",
+        amountCents: 100000n,
+        dia: 10,
+        inicio: "2026-12-01",
+      },
+      now,
+    });
+    await assert.rejects(
+      () => endRecurrence({ ownerKey: ownerA, id: randomUUID(), now }),
+      { message },
+    );
+    await assert.rejects(
+      () => endRecurrence({ ownerKey: ownerB, id: created.id, now }),
+      { message },
+    );
+    await endRecurrence({ ownerKey: ownerA, id: created.id, now });
+    await assert.rejects(
+      () => endRecurrence({ ownerKey: ownerA, id: created.id, now }),
+      { message },
+    );
+  } finally {
+    await deleteByOwners([ownerA, ownerB]);
   }
 });

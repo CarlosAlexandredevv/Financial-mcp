@@ -2,12 +2,24 @@ import "server-only";
 
 import { and, eq } from "drizzle-orm";
 
-import { addMonthsClamped } from "@/commitments/calendar";
-import { getDatabase, withTransaction } from "@/db/client";
-import { commitments, installmentPlans, transactions } from "@/db/schema";
+import {
+  addMonthsClamped,
+  eachMonthDue,
+  firstRecurrenceDue,
+  nextMonth,
+} from "@/commitments/calendar";
+import { getDatabase, withTransaction, type Database } from "@/db/client";
+import {
+  commitments,
+  installmentPlans,
+  recurrences,
+  transactions,
+} from "@/db/schema";
+import { todayInSaoPaulo } from "@/transactions/parse-transaction";
 
 const CREATE_ERROR = "Não foi possível cadastrar o compromisso.";
 const PAY_ERROR = "Não foi possível pagar o compromisso.";
+const END_ERROR = "Não foi possível encerrar a recorrência.";
 
 export type InstallmentPlanWrite = {
   descricao: string;
@@ -18,6 +30,19 @@ export type InstallmentPlanWrite = {
 
 export type OneOffWrite = {
   descricao: string;
+  amountCents: bigint;
+  vencimento: string;
+};
+
+export type RecurrenceWrite = {
+  descricao: string;
+  amountCents: bigint;
+  dia: number;
+  inicio: string;
+};
+
+export type CreatedRecurrenceDue = {
+  id: string;
   amountCents: bigint;
   vencimento: string;
 };
@@ -197,5 +222,193 @@ export async function payCommitment(input: {
   } catch (error) {
     if (error instanceof Error && error.message === PAY_ERROR) throw error;
     throw new Error(PAY_ERROR);
+  }
+}
+
+function createHorizon(firstDue: string, today: string): string {
+  const throughMonth = nextMonth(today);
+  const firstMonth = firstDue.slice(0, 7);
+  return firstMonth > throughMonth ? firstMonth : throughMonth;
+}
+
+async function insertRecurrenceDues(
+  db: Database,
+  input: {
+    ownerKey: string;
+    recurrenceId: string;
+    descricao: string;
+    amountCents: bigint;
+    dia: number;
+    inicio: string;
+    throughMonth: string;
+  },
+): Promise<CreatedRecurrenceDue[]> {
+  const firstDue = firstRecurrenceDue(input.inicio, input.dia);
+  const dues = eachMonthDue(firstDue, input.throughMonth, input.dia);
+  if (dues.length === 0) return [];
+
+  const inserted = await db
+    .insert(commitments)
+    .values(
+      dues.map((dueOn) => ({
+        ownerKey: input.ownerKey,
+        recurrenceId: input.recurrenceId,
+        origin: "recorrente" as const,
+        description: input.descricao,
+        amountCents: input.amountCents,
+        dueOn,
+      })),
+    )
+    .onConflictDoNothing()
+    .returning({
+      id: commitments.id,
+      amountCents: commitments.amountCents,
+      vencimento: commitments.dueOn,
+    });
+
+  return inserted.sort((a, b) => a.vencimento.localeCompare(b.vencimento));
+}
+
+export async function createRecurrence(input: {
+  ownerKey: string;
+  recurrence: RecurrenceWrite;
+  now?: Date;
+}): Promise<{ id: string; compromissos: CreatedRecurrenceDue[] }> {
+  try {
+    return await withTransaction(async (tx) => {
+      const today = todayInSaoPaulo(input.now ?? new Date());
+      const rows = await tx
+        .insert(recurrences)
+        .values({
+          ownerKey: input.ownerKey,
+          description: input.recurrence.descricao,
+          amountCents: input.recurrence.amountCents,
+          dueDay: input.recurrence.dia,
+          startsOn: input.recurrence.inicio,
+        })
+        .returning({ id: recurrences.id });
+
+      const recurrence = rows[0];
+      if (!recurrence) throw new Error(CREATE_ERROR);
+
+      const firstDue = firstRecurrenceDue(
+        input.recurrence.inicio,
+        input.recurrence.dia,
+      );
+      const compromissos = await insertRecurrenceDues(tx, {
+        ownerKey: input.ownerKey,
+        recurrenceId: recurrence.id,
+        descricao: input.recurrence.descricao,
+        amountCents: input.recurrence.amountCents,
+        dia: input.recurrence.dia,
+        inicio: input.recurrence.inicio,
+        throughMonth: createHorizon(firstDue, today),
+      });
+
+      if (compromissos.length === 0) throw new Error(CREATE_ERROR);
+
+      return { id: recurrence.id, compromissos };
+    });
+  } catch (error) {
+    if (error instanceof Error && error.message === CREATE_ERROR) throw error;
+    throw new Error(CREATE_ERROR);
+  }
+}
+
+export async function ensureRecurrenceDues(input: {
+  ownerKey: string;
+  throughMonth: string;
+}): Promise<void> {
+  const db = getDatabase();
+  const ativas = await db
+    .select({
+      id: recurrences.id,
+      descricao: recurrences.description,
+      amountCents: recurrences.amountCents,
+      dia: recurrences.dueDay,
+      inicio: recurrences.startsOn,
+    })
+    .from(recurrences)
+    .where(
+      and(
+        eq(recurrences.ownerKey, input.ownerKey),
+        eq(recurrences.status, "ativa"),
+      ),
+    );
+
+  for (const recurrence of ativas) {
+    await insertRecurrenceDues(db, {
+      ownerKey: input.ownerKey,
+      recurrenceId: recurrence.id,
+      descricao: recurrence.descricao,
+      amountCents: recurrence.amountCents,
+      dia: recurrence.dia,
+      inicio: recurrence.inicio,
+      throughMonth: input.throughMonth,
+    });
+  }
+}
+
+export async function endRecurrence(input: {
+  ownerKey: string;
+  id: string;
+  now?: Date;
+}): Promise<{ id: string; encerradaEm: string }> {
+  try {
+    return await withTransaction(async (tx) => {
+      const today = todayInSaoPaulo(input.now ?? new Date());
+      const open = await tx
+        .select({
+          id: recurrences.id,
+          descricao: recurrences.description,
+          amountCents: recurrences.amountCents,
+          dia: recurrences.dueDay,
+          inicio: recurrences.startsOn,
+        })
+        .from(recurrences)
+        .where(
+          and(
+            eq(recurrences.id, input.id),
+            eq(recurrences.ownerKey, input.ownerKey),
+            eq(recurrences.status, "ativa"),
+          ),
+        )
+        .limit(1);
+
+      const recurrence = open[0];
+      if (!recurrence) throw new Error(END_ERROR);
+
+      await insertRecurrenceDues(tx, {
+        ownerKey: input.ownerKey,
+        recurrenceId: recurrence.id,
+        descricao: recurrence.descricao,
+        amountCents: recurrence.amountCents,
+        dia: recurrence.dia,
+        inicio: recurrence.inicio,
+        throughMonth: today.slice(0, 7),
+      });
+
+      const updated = await tx
+        .update(recurrences)
+        .set({
+          status: "encerrada",
+          endedOn: today,
+        })
+        .where(
+          and(
+            eq(recurrences.id, input.id),
+            eq(recurrences.ownerKey, input.ownerKey),
+            eq(recurrences.status, "ativa"),
+          ),
+        )
+        .returning({ id: recurrences.id });
+
+      if (!updated[0]) throw new Error(END_ERROR);
+
+      return { id: recurrence.id, encerradaEm: today };
+    });
+  } catch (error) {
+    if (error instanceof Error && error.message === END_ERROR) throw error;
+    throw new Error(END_ERROR);
   }
 }
