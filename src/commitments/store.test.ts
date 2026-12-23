@@ -215,6 +215,42 @@ test("encerrar não gera mês posterior e mantém o aberto", dbTest, async () =>
   }
 });
 
+test("geração depois do encerramento não cria mês posterior", dbTest, async () => {
+  const ownerKey = `end-write-${randomUUID()}`;
+  const now = new Date("2026-12-23T15:00:00Z");
+  try {
+    const created = await createRecurrence({
+      ownerKey,
+      recurrence: {
+        descricao: "Faculdade",
+        amountCents: 100000n,
+        dia: 10,
+        inicio: "2026-12-01",
+      },
+      now,
+    });
+    await Promise.all([
+      ensureRecurrenceDues({ ownerKey, throughMonth: "2027-03" }),
+      endRecurrence({ ownerKey, id: created.id, now }),
+    ]);
+    const marcoDurante = await openCommitmentsInMonth(ownerKey, "2027-03");
+    await ensureRecurrenceDues({ ownerKey, throughMonth: "2027-03" });
+    const marcoDepois = await openCommitmentsInMonth(ownerKey, "2027-03");
+    const status = await getDatabase()
+      .select({ status: recurrences.status })
+      .from(recurrences)
+      .where(
+        and(eq(recurrences.id, created.id), eq(recurrences.ownerKey, ownerKey)),
+      );
+    assert.equal(status[0]?.status, "encerrada");
+    assert.equal(marcoDepois.length, marcoDurante.length);
+    const janeiro = await openCommitmentsInMonth(ownerKey, "2027-01");
+    assert.equal(janeiro.length, 1);
+  } finally {
+    await deleteByOwners([ownerKey]);
+  }
+});
+
 test("encerrar id inexistente, de outro dono ou já encerrada falha", dbTest, async () => {
   const ownerA = `end-a-${randomUUID()}`;
   const ownerB = `end-b-${randomUUID()}`;

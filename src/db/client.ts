@@ -1,8 +1,9 @@
 import "server-only";
-import { Pool } from "@neondatabase/serverless";
+import { Pool, neonConfig, type WebSocketConstructor } from "@neondatabase/serverless";
 import { drizzle as drizzleNeon } from "drizzle-orm/neon-serverless";
 import { drizzle as drizzlePostgres, type PostgresJsDatabase } from "drizzle-orm/postgres-js";
 import postgres from "postgres";
+import ws from "ws";
 
 import * as schema from "./schema";
 
@@ -34,11 +35,27 @@ function usesNeon(url: string) {
   }
 }
 
+export function resolveNeonWebSocketConstructor(): WebSocketConstructor {
+  if (typeof WebSocket === "function") {
+    return WebSocket;
+  }
+
+  return ws;
+}
+
+function configureNeonPool(pool: Pool) {
+  neonConfig.webSocketConstructor = resolveNeonWebSocketConstructor();
+  pool.on("error", () => {
+    console.error("Não foi possível manter a conexão com o banco.");
+  });
+}
+
 export function getDatabase() {
   if (!globalForDb.database) {
     const url = getDatabaseUrl();
     if (usesNeon(url)) {
       const pool = new Pool({ connectionString: url });
+      configureNeonPool(pool);
       globalForDb.pool = pool;
       globalForDb.database = drizzleNeon(pool, {
         schema,

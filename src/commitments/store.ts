@@ -250,6 +250,21 @@ async function insertRecurrenceDues(
   const dues = eachMonthDue(firstDue, input.throughMonth, input.dia);
   if (dues.length === 0) return [];
 
+  const stillActive = await db
+    .select({ id: recurrences.id })
+    .from(recurrences)
+    .where(
+      and(
+        eq(recurrences.id, input.recurrenceId),
+        eq(recurrences.ownerKey, input.ownerKey),
+        eq(recurrences.status, "ativa"),
+      ),
+    )
+    .for("update")
+    .limit(1);
+
+  if (!stillActive[0]) return [];
+
   const inserted = await db
     .insert(commitments)
     .values(
@@ -340,14 +355,16 @@ export async function ensureRecurrenceDues(input: {
     );
 
   for (const recurrence of ativas) {
-    await insertRecurrenceDues(db, {
-      ownerKey: input.ownerKey,
-      recurrenceId: recurrence.id,
-      descricao: recurrence.descricao,
-      amountCents: recurrence.amountCents,
-      dia: recurrence.dia,
-      inicio: recurrence.inicio,
-      throughMonth: input.throughMonth,
+    await withTransaction(async (tx) => {
+      await insertRecurrenceDues(tx, {
+        ownerKey: input.ownerKey,
+        recurrenceId: recurrence.id,
+        descricao: recurrence.descricao,
+        amountCents: recurrence.amountCents,
+        dia: recurrence.dia,
+        inicio: recurrence.inicio,
+        throughMonth: input.throughMonth,
+      });
     });
   }
 }
@@ -376,6 +393,7 @@ export async function endRecurrence(input: {
             eq(recurrences.status, "ativa"),
           ),
         )
+        .for("update")
         .limit(1);
 
       const recurrence = open[0];
