@@ -1,11 +1,13 @@
 import "server-only";
 
-import { and, eq } from "drizzle-orm";
+import { and, asc, eq, gte, lte, sql } from "drizzle-orm";
 
+import { readCents } from "@/balance/balance";
 import {
   addMonthsClamped,
   eachMonthDue,
   firstRecurrenceDue,
+  monthRange,
   nextMonth,
 } from "@/commitments/calendar";
 import { getDatabase, withTransaction, type Database } from "@/db/client";
@@ -20,6 +22,7 @@ import { todayInSaoPaulo } from "@/transactions/parse-transaction";
 const CREATE_ERROR = "Não foi possível cadastrar o compromisso.";
 const PAY_ERROR = "Não foi possível pagar o compromisso.";
 const END_ERROR = "Não foi possível encerrar a recorrência.";
+const FORECAST_ERROR = "Não foi possível prever o mês.";
 
 export type InstallmentPlanWrite = {
   descricao: string;
@@ -410,5 +413,98 @@ export async function endRecurrence(input: {
   } catch (error) {
     if (error instanceof Error && error.message === END_ERROR) throw error;
     throw new Error(END_ERROR);
+  }
+}
+
+export type ForecastCommitment = {
+  id: string;
+  origin: "parcela" | "avulso" | "recorrente";
+  description: string;
+  amountCents: bigint;
+  dueOn: string;
+  installmentNumber: number | null;
+  planId: string | null;
+  installmentCount: number | null;
+};
+
+export async function forecastMonth(input: {
+  ownerKey: string;
+  mes: string;
+}): Promise<{
+  totalCents: bigint;
+  parcelasCents: bigint;
+  avulsosCents: bigint;
+  recorrentesCents: bigint;
+  compromissos: ForecastCommitment[];
+}> {
+  try {
+    await ensureRecurrenceDues({
+      ownerKey: input.ownerKey,
+      throughMonth: input.mes,
+    });
+
+    const { de, ate } = monthRange(input.mes);
+    const where = and(
+      eq(commitments.ownerKey, input.ownerKey),
+      eq(commitments.status, "aberto"),
+      gte(commitments.dueOn, de),
+      lte(commitments.dueOn, ate),
+    );
+    if (where === undefined) throw new Error(FORECAST_ERROR);
+
+    const parcelasSum = sql`coalesce(sum(case when ${commitments.origin} = 'parcela' then ${commitments.amountCents} else 0 end), 0)::bigint`;
+    const avulsosSum = sql`coalesce(sum(case when ${commitments.origin} = 'avulso' then ${commitments.amountCents} else 0 end), 0)::bigint`;
+    const recorrentesSum = sql`coalesce(sum(case when ${commitments.origin} = 'recorrente' then ${commitments.amountCents} else 0 end), 0)::bigint`;
+
+    const db = getDatabase();
+    const totals = await db
+      .select({
+        parcelasCents: parcelasSum,
+        avulsosCents: avulsosSum,
+        recorrentesCents: recorrentesSum,
+      })
+      .from(commitments)
+      .where(where);
+
+    const row = totals[0];
+    if (!row) throw new Error(FORECAST_ERROR);
+
+    const parcelasCents = readCents(row.parcelasCents);
+    const avulsosCents = readCents(row.avulsosCents);
+    const recorrentesCents = readCents(row.recorrentesCents);
+
+    const listed = await db
+      .select({
+        id: commitments.id,
+        origin: commitments.origin,
+        description: commitments.description,
+        amountCents: commitments.amountCents,
+        dueOn: commitments.dueOn,
+        installmentNumber: commitments.installmentNumber,
+        planId: commitments.planId,
+        installmentCount: installmentPlans.installmentCount,
+      })
+      .from(commitments)
+      .leftJoin(
+        installmentPlans,
+        and(
+          eq(commitments.planId, installmentPlans.id),
+          eq(installmentPlans.ownerKey, input.ownerKey),
+        ),
+      )
+      .where(where)
+      .orderBy(asc(commitments.dueOn), asc(commitments.id))
+      .limit(50);
+
+    return {
+      totalCents: parcelasCents + avulsosCents + recorrentesCents,
+      parcelasCents,
+      avulsosCents,
+      recorrentesCents,
+      compromissos: listed,
+    };
+  } catch (error) {
+    if (error instanceof Error && error.message === FORECAST_ERROR) throw error;
+    throw new Error(FORECAST_ERROR);
   }
 }

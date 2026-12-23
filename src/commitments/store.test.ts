@@ -20,6 +20,7 @@ import {
   createRecurrence,
   endRecurrence,
   ensureRecurrenceDues,
+  forecastMonth,
   payCommitment,
 } from "./store.ts";
 
@@ -245,5 +246,154 @@ test("encerrar id inexistente, de outro dono ou já encerrada falha", dbTest, as
     );
   } finally {
     await deleteByOwners([ownerA, ownerB]);
+  }
+});
+
+test("previsão soma o mês inteiro e ignora pago e outro dono", dbTest, async () => {
+  const ownerA = `fc-${randomUUID()}`;
+  const ownerB = `fc-${randomUUID()}`;
+  try {
+    await createOneOff({
+      ownerKey: ownerA,
+      commitment: { descricao: "IPVA", amountCents: 10000n, vencimento: "2027-01-05" },
+    });
+    await createInstallmentPlan({
+      ownerKey: ownerA,
+      plan: {
+        descricao: "Notebook",
+        quantidade: 2,
+        amountCents: 20000n,
+        primeiraData: "2027-01-15",
+      },
+    });
+    await createRecurrence({
+      ownerKey: ownerA,
+      recurrence: {
+        descricao: "Faculdade",
+        amountCents: 100000n,
+        dia: 10,
+        inicio: "2026-12-01",
+      },
+      now: new Date("2026-12-23T15:00:00Z"),
+    });
+    await createOneOff({
+      ownerKey: ownerB,
+      commitment: { descricao: "Outro", amountCents: 99900n, vencimento: "2027-01-05" },
+    });
+    const forecast = await forecastMonth({ ownerKey: ownerA, mes: "2027-01" });
+    assert.equal(forecast.avulsosCents, 10000n);
+    assert.equal(forecast.parcelasCents, 20000n);
+    assert.equal(forecast.recorrentesCents, 100000n);
+    assert.equal(forecast.totalCents, 130000n);
+  } finally {
+    await deleteByOwners([ownerA, ownerB]);
+  }
+});
+
+test("previsão ignora pago e inclui quantidade da parcela", dbTest, async () => {
+  const ownerKey = `fc-paid-${randomUUID()}`;
+  try {
+    const avulso = await createOneOff({
+      ownerKey,
+      commitment: {
+        descricao: "IPVA",
+        amountCents: 10000n,
+        vencimento: "2027-01-05",
+      },
+    });
+    await payCommitment({ ownerKey, id: avulso.id, data: "2027-01-04" });
+    await createInstallmentPlan({
+      ownerKey,
+      plan: {
+        descricao: "Notebook",
+        quantidade: 2,
+        amountCents: 20000n,
+        primeiraData: "2027-01-15",
+      },
+    });
+    const forecast = await forecastMonth({ ownerKey, mes: "2027-01" });
+    assert.equal(forecast.avulsosCents, 0n);
+    assert.equal(forecast.parcelasCents, 20000n);
+    assert.equal(forecast.recorrentesCents, 0n);
+    assert.equal(forecast.totalCents, 20000n);
+    assert.equal(forecast.compromissos.length, 1);
+    assert.equal(forecast.compromissos[0]?.origin, "parcela");
+    assert.equal(forecast.compromissos[0]?.description, "Notebook");
+    assert.equal(forecast.compromissos[0]?.amountCents, 20000n);
+    assert.equal(forecast.compromissos[0]?.dueOn, "2027-01-15");
+    assert.equal(forecast.compromissos[0]?.installmentNumber, 1);
+    assert.equal(forecast.compromissos[0]?.installmentCount, 2);
+  } finally {
+    await deleteByOwners([ownerKey]);
+  }
+});
+
+test("previsão gera vencimento recorrente que faltava no mês", dbTest, async () => {
+  const ownerKey = `fc-gen-${randomUUID()}`;
+  const now = new Date("2026-12-23T15:00:00Z");
+  try {
+    const created = await createRecurrence({
+      ownerKey,
+      recurrence: {
+        descricao: "Faculdade",
+        amountCents: 100000n,
+        dia: 10,
+        inicio: "2026-12-23",
+      },
+      now,
+    });
+    assert.deepEqual(
+      created.compromissos.map((row) => row.vencimento),
+      ["2027-01-10"],
+    );
+    const forecast = await forecastMonth({ ownerKey, mes: "2027-03" });
+    assert.equal(forecast.recorrentesCents, 100000n);
+    assert.equal(forecast.totalCents, 100000n);
+    assert.equal(forecast.compromissos.length, 1);
+    assert.equal(forecast.compromissos[0]?.origin, "recorrente");
+    assert.equal(forecast.compromissos[0]?.dueOn, "2027-03-10");
+    assert.equal(forecast.compromissos[0]?.description, "Faculdade");
+  } finally {
+    await deleteByOwners([ownerKey]);
+  }
+});
+
+test("previsão vazia devolve zeros", dbTest, async () => {
+  const ownerKey = `fc-empty-${randomUUID()}`;
+  try {
+    const forecast = await forecastMonth({ ownerKey, mes: "2027-01" });
+    assert.equal(forecast.totalCents, 0n);
+    assert.equal(forecast.parcelasCents, 0n);
+    assert.equal(forecast.avulsosCents, 0n);
+    assert.equal(forecast.recorrentesCents, 0n);
+    assert.deepEqual(forecast.compromissos, []);
+  } finally {
+    await deleteByOwners([ownerKey]);
+  }
+});
+
+test("previsão total cobre o mês inteiro mesmo com lista limitada a 50", dbTest, async () => {
+  const ownerKey = `fc-limit-${randomUUID()}`;
+  try {
+    for (let index = 0; index < 51; index++) {
+      const day = String((index % 28) + 1).padStart(2, "0");
+      await createOneOff({
+        ownerKey,
+        commitment: {
+          descricao: `Item ${String(index).padStart(2, "0")}`,
+          amountCents: 100n,
+          vencimento: `2027-01-${day}`,
+        },
+      });
+    }
+    const forecast = await forecastMonth({ ownerKey, mes: "2027-01" });
+    assert.equal(forecast.compromissos.length, 50);
+    assert.equal(forecast.avulsosCents, 5100n);
+    assert.equal(forecast.totalCents, 5100n);
+    const dueOns = forecast.compromissos.map((row) => row.dueOn);
+    const sorted = [...dueOns].sort((a, b) => a.localeCompare(b));
+    assert.deepEqual(dueOns, sorted);
+  } finally {
+    await deleteByOwners([ownerKey]);
   }
 });
