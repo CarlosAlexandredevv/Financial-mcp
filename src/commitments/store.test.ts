@@ -144,6 +144,42 @@ test("cadastro gera até o próximo mês e não duplica", dbTest, async () => {
   }
 });
 
+test("ensureRecurrenceDues cria mês que o cadastro não gerou", dbTest, async () => {
+  const ownerKey = `ensure-${randomUUID()}`;
+  const now = new Date("2026-12-23T15:00:00Z");
+  try {
+    const created = await createRecurrence({
+      ownerKey,
+      recurrence: {
+        descricao: "Faculdade",
+        amountCents: 100000n,
+        dia: 10,
+        inicio: "2026-12-23",
+      },
+      now,
+    });
+    assert.deepEqual(
+      created.compromissos.map((row) => row.vencimento),
+      ["2027-01-10"],
+    );
+    await ensureRecurrenceDues({ ownerKey, throughMonth: "2027-03" });
+    const janeiro = await openCommitmentsInMonth(ownerKey, "2027-01");
+    const fevereiro = await openCommitmentsInMonth(ownerKey, "2027-02");
+    const marco = await openCommitmentsInMonth(ownerKey, "2027-03");
+    assert.equal(janeiro.length, 1);
+    assert.equal(janeiro[0]?.vencimento, "2027-01-10");
+    assert.equal(janeiro[0]?.amountCents, 100000n);
+    assert.equal(fevereiro.length, 1);
+    assert.equal(fevereiro[0]?.vencimento, "2027-02-10");
+    assert.equal(fevereiro[0]?.amountCents, 100000n);
+    assert.equal(marco.length, 1);
+    assert.equal(marco[0]?.vencimento, "2027-03-10");
+    assert.equal(marco[0]?.amountCents, 100000n);
+  } finally {
+    await deleteByOwners([ownerKey]);
+  }
+});
+
 test("encerrar não gera mês posterior e mantém o aberto", dbTest, async () => {
   const ownerKey = `end-${randomUUID()}`;
   const now = new Date("2026-12-23T15:00:00Z");
