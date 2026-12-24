@@ -1,5 +1,7 @@
 const AMOUNT_PATTERN = /^\d+(\.\d{1,2})?$/;
 const DATE_PATTERN = /^(\d{4})-(\d{2})-(\d{2})$/;
+const UUID_PATTERN =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const MAX_CENTS = 1_000_000_000_000n;
 const RECONSTRUCTION_TOLERANCE = 1e-6;
 
@@ -8,6 +10,8 @@ const MESSAGES = {
   valor: "valor deve ser positivo, finito e ter no máximo duas casas decimais.",
   data: "data deve estar no formato YYYY-MM-DD e ser um dia válido.",
   descricao: "descricao deve ter de 1 a 280 caracteres.",
+  id: "id deve ser um uuid.",
+  campos: "informe ao menos um campo para editar.",
 } as const;
 
 export type TransactionInput = {
@@ -15,6 +19,19 @@ export type TransactionInput = {
   valor?: unknown;
   descricao?: unknown;
   data?: unknown;
+};
+
+export type TransactionIdInput = {
+  id?: unknown;
+};
+
+export type TransactionEditInput = TransactionIdInput & TransactionInput;
+
+export type TransactionPatch = {
+  tipo?: "entrada" | "saida";
+  amountCents?: bigint;
+  data?: string;
+  descricao?: string;
 };
 
 export type ParsedTransaction = {
@@ -26,6 +43,14 @@ export type ParsedTransaction = {
 
 export type ParseResult =
   | { ok: true; transaction: ParsedTransaction }
+  | { ok: false; message: string };
+
+export type ParseIdResult =
+  | { ok: true; id: string }
+  | { ok: false; message: string };
+
+export type ParseEditResult =
+  | { ok: true; id: string; patch: TransactionPatch }
   | { ok: false; message: string };
 
 export function formatAmount(cents: bigint): string {
@@ -64,6 +89,65 @@ export function parseTransaction(
     ok: true,
     transaction: { tipo: input.tipo, amountCents, data, descricao },
   };
+}
+
+export function parseTransactionId(input: TransactionIdInput): ParseIdResult {
+  const id = parseUuid(input.id);
+  if (id === null) return { ok: false, message: MESSAGES.id };
+  return { ok: true, id };
+}
+
+export function parseTransactionEdit(
+  input: TransactionEditInput,
+): ParseEditResult {
+  const parsedId = parseTransactionId(input);
+  if (!parsedId.ok) return parsedId;
+
+  const patch: TransactionPatch = {};
+
+  if (isPresent(input.tipo)) {
+    if (input.tipo !== "entrada" && input.tipo !== "saida") {
+      return { ok: false, message: MESSAGES.tipo };
+    }
+    patch.tipo = input.tipo;
+  }
+
+  if (isPresent(input.valor)) {
+    const amountCents = parseAmount(input.valor);
+    if (amountCents === null) {
+      return { ok: false, message: MESSAGES.valor };
+    }
+    patch.amountCents = amountCents;
+  }
+
+  if (isPresent(input.data)) {
+    if (typeof input.data !== "string" || !isCivilDate(input.data)) {
+      return { ok: false, message: MESSAGES.data };
+    }
+    patch.data = input.data;
+  }
+
+  if (isPresent(input.descricao)) {
+    if (typeof input.descricao !== "string") {
+      return { ok: false, message: MESSAGES.descricao };
+    }
+    const descricao = input.descricao.trim();
+    if (descricao.length < 1 || descricao.length > 280) {
+      return { ok: false, message: MESSAGES.descricao };
+    }
+    patch.descricao = descricao;
+  }
+
+  if (
+    patch.tipo === undefined &&
+    patch.amountCents === undefined &&
+    patch.data === undefined &&
+    patch.descricao === undefined
+  ) {
+    return { ok: false, message: MESSAGES.campos };
+  }
+
+  return { ok: true, id: parsedId.id, patch };
 }
 
 export function parseAmount(valor: unknown): bigint | null {
@@ -108,6 +192,15 @@ export function isCivilDate(value: string): boolean {
     date.getUTCMonth() === month - 1 &&
     date.getUTCDate() === day
   );
+}
+
+function parseUuid(id: unknown): string | null {
+  if (typeof id !== "string" || !UUID_PATTERN.test(id)) return null;
+  return id;
+}
+
+function isPresent(value: unknown): boolean {
+  return value !== undefined && value !== "";
 }
 
 export function todayInSaoPaulo(now: Date): string {

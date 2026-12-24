@@ -1,6 +1,6 @@
 # Financial MCP
 
-Servidor de finanças pessoais exposto pelo [Model Context Protocol](https://modelcontextprotocol.io). Clientes como Claude, ChatGPT e Cursor consultam o saldo, listam lançamentos e registram entradas ou saídas. O modelo não acessa o PostgreSQL: quem lê e grava é este servidor, via Drizzle.
+Servidor de finanças pessoais exposto pelo [Model Context Protocol](https://modelcontextprotocol.io). Clientes como Claude, ChatGPT e Cursor consultam o saldo, listam, registram, editam e apagam lançamentos. O modelo não acessa o PostgreSQL: quem lê e grava é este servidor, via Drizzle.
 
 Há um único dono. O `MCP_ACCESS_SECRET` autentica as chamadas e identifica de quem são os dados. Argumentos das tools não escolhem o dono.
 
@@ -11,6 +11,8 @@ Há um único dono. O `MCP_ACCESS_SECRET` autentica as chamadas e identifica de 
 | `buscar_saldo` | Soma o histórico. Com `ate` (`YYYY-MM-DD`), soma até essa data, inclusive. |
 | `listar_transacoes` | Até 50 lançamentos, do mais recente ao mais antigo. Filtros opcionais: `de`, `ate`, `tipo` (`entrada` ou `saida`) e `limite` (1–50). |
 | `adicionar_transacao` | Registra uma entrada ou saída (`tipo`, `valor`, `descricao`, `data`). |
+| `editar_transacao` | Altera um lançamento (`id` e ao menos um de `tipo`, `valor`, `descricao`, `data`). |
+| `deletar_transacao` | Apaga um lançamento (`id`). Se veio do pagamento de um compromisso, o compromisso volta a aberto. |
 | `cadastrar_parcelamento` | Cadastra um plano e gera as parcelas mensais (`descricao`, `quantidade`, `valor`, `primeira_data`). |
 | `cadastrar_compromisso` | Cadastra um avulso (`descricao`, `valor`, `vencimento`). |
 | `cadastrar_recorrencia` | Cadastra uma conta mensal (`descricao`, `valor`, `dia`, `inicio`). |
