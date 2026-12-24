@@ -19,7 +19,11 @@ export const commitmentOrigin = pgEnum("commitment_origin", [
   "avulso",
   "recorrente",
 ]);
-export const commitmentStatus = pgEnum("commitment_status", ["aberto", "pago"]);
+export const commitmentStatus = pgEnum("commitment_status", [
+  "aberto",
+  "pago",
+  "cancelado",
+]);
 export const recurrenceStatus = pgEnum("recurrence_status", [
   "ativa",
   "encerrada",

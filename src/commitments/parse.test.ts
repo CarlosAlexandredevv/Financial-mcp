@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import {
+  parseCommitmentEdit,
+  parseCommitmentId,
   parseEndRecurrence,
   parseForecast,
   parseInstallmentPlan,
@@ -152,4 +154,51 @@ test("quantidade em string de dígitos é aceita", () => {
     primeira_data: "2026-10-10",
   });
   assert.equal(result.ok && result.plan.quantidade, 12);
+});
+
+const commitmentId = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+
+test("id de compromisso exige uuid", () => {
+  assert.deepEqual(parseCommitmentId({ id: commitmentId }), {
+    ok: true,
+    id: commitmentId,
+  });
+  assert.deepEqual(parseCommitmentId({ id: "x" }), {
+    ok: false,
+    message: "id deve ser um uuid.",
+  });
+});
+
+test("edição de compromisso aceita recorte parcial", () => {
+  assert.deepEqual(
+    parseCommitmentEdit({
+      id: commitmentId,
+      valor: "1100.00",
+      descricao: " Faculdade ",
+      vencimento: "",
+    }),
+    {
+      ok: true,
+      id: commitmentId,
+      patch: { amountCents: 110000n, descricao: "Faculdade" },
+    },
+  );
+});
+
+test("edição de compromisso exige campo e rejeita valor inválido", () => {
+  assert.deepEqual(parseCommitmentEdit({ id: commitmentId }), {
+    ok: false,
+    message: "informe ao menos um campo para editar.",
+  });
+  assert.deepEqual(parseCommitmentEdit({ id: commitmentId, valor: "0" }), {
+    ok: false,
+    message: "valor deve ser positivo, finito e ter no máximo duas casas decimais.",
+  });
+  assert.deepEqual(
+    parseCommitmentEdit({ id: commitmentId, vencimento: "2026-02-31" }),
+    {
+      ok: false,
+      message: "vencimento deve estar no formato YYYY-MM-DD e ser um dia válido.",
+    },
+  );
 });

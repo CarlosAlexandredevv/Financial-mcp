@@ -21,6 +21,7 @@ const MESSAGES = {
   vencimento: "vencimento deve estar no formato YYYY-MM-DD e ser um dia válido.",
   inicio: "inicio deve estar no formato YYYY-MM-DD e ser um dia válido.",
   data: "data deve estar no formato YYYY-MM-DD e ser um dia válido.",
+  campos: "informe ao menos um campo para editar.",
 } as const;
 
 export type InstallmentPlanInput = {
@@ -54,6 +55,22 @@ export type PayInput = {
 
 export type EndRecurrenceInput = {
   id?: unknown;
+};
+
+export type CommitmentIdInput = {
+  id?: unknown;
+};
+
+export type CommitmentEditInput = CommitmentIdInput & {
+  descricao?: unknown;
+  valor?: unknown;
+  vencimento?: unknown;
+};
+
+export type CommitmentPatch = {
+  descricao?: string;
+  amountCents?: bigint;
+  vencimento?: string;
 };
 
 export type ParsedInstallmentPlan = {
@@ -163,6 +180,49 @@ export function parseEndRecurrence(
   return { ok: true, id };
 }
 
+export function parseCommitmentId(
+  input: CommitmentIdInput,
+): { ok: true; id: string } | Fail {
+  return parseEndRecurrence(input);
+}
+
+export function parseCommitmentEdit(
+  input: CommitmentEditInput,
+): { ok: true; id: string; patch: CommitmentPatch } | Fail {
+  const parsedId = parseCommitmentId(input);
+  if (!parsedId.ok) return parsedId;
+
+  const patch: CommitmentPatch = {};
+
+  if (isPresent(input.descricao)) {
+    const descricao = parseDescricao(input.descricao);
+    if (descricao === null) return fail(MESSAGES.descricao);
+    patch.descricao = descricao;
+  }
+
+  if (isPresent(input.valor)) {
+    const amountCents = parseAmount(input.valor);
+    if (amountCents === null) return fail(MESSAGES.valor);
+    patch.amountCents = amountCents;
+  }
+
+  if (isPresent(input.vencimento)) {
+    const vencimento = parseRequiredCivilDate(input.vencimento);
+    if (vencimento === null) return fail(MESSAGES.vencimento);
+    patch.vencimento = vencimento;
+  }
+
+  if (
+    patch.descricao === undefined &&
+    patch.amountCents === undefined &&
+    patch.vencimento === undefined
+  ) {
+    return fail(MESSAGES.campos);
+  }
+
+  return { ok: true, id: parsedId.id, patch };
+}
+
 function fail(message: string): Fail {
   return { ok: false, message };
 }
@@ -201,4 +261,8 @@ function parseOptionalCivilDate(value: unknown, now: Date): string | null {
 function parseUuid(id: unknown): string | null {
   if (typeof id !== "string" || !UUID_PATTERN.test(id)) return null;
   return id;
+}
+
+function isPresent(value: unknown): boolean {
+  return value !== undefined && value !== "";
 }

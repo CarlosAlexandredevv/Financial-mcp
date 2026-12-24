@@ -1,6 +1,6 @@
 # Financial MCP
 
-Servidor de finanças pessoais exposto pelo [Model Context Protocol](https://modelcontextprotocol.io). Clientes como Claude, ChatGPT e Cursor consultam o saldo, listam, registram, editam e apagam lançamentos. O modelo não acessa o PostgreSQL: quem lê e grava é este servidor, via Drizzle.
+Servidor de finanças pessoais exposto pelo [Model Context Protocol](https://modelcontextprotocol.io). Clientes como Claude, ChatGPT e Cursor consultam o saldo, listam, registram, editam e apagam lançamentos e compromissos em aberto. O modelo não acessa o PostgreSQL: quem lê e grava é este servidor, via Drizzle.
 
 Há um único dono. O `MCP_ACCESS_SECRET` autentica as chamadas e identifica de quem são os dados. Argumentos das tools não escolhem o dono.
 
@@ -19,6 +19,8 @@ Há um único dono. O `MCP_ACCESS_SECRET` autentica as chamadas e identifica de 
 | `encerrar_recorrencia` | Encerra a recorrência; meses já gerados em aberto permanecem. |
 | `prever_mes` | Soma o que está em aberto no mês. Sem `mes`, usa o próximo mês civil. |
 | `pagar_compromisso` | Marca o compromisso como pago e grava a saída (`id`, `data` opcional). |
+| `editar_compromisso` | Altera um compromisso em aberto (`id` e ao menos um de `descricao`, `valor`, `vencimento`). Recorrente não troca o vencimento. |
+| `deletar_compromisso` | Apaga um compromisso em aberto (`id`). Recorrente cancelado não é gerado de novo naquele vencimento. Pago exige apagar o lançamento. |
 
 Filtro, ordenação e agregação acontecem no SQL. A resposta traz só o recorte pedido.
 

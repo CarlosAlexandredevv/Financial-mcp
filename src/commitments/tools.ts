@@ -1,10 +1,15 @@
 import {
+  parseCommitmentEdit,
+  parseCommitmentId,
   parseEndRecurrence,
   parseForecast,
   parseInstallmentPlan,
   parseOneOff,
   parsePay,
   parseRecurrence,
+  type CommitmentEditInput,
+  type CommitmentIdInput,
+  type CommitmentPatch,
   type EndRecurrenceInput,
   type ForecastInput,
   type InstallmentPlanInput,
@@ -18,6 +23,14 @@ const CREATE_ERROR = "Não foi possível cadastrar o compromisso.";
 const PAY_ERROR = "Não foi possível pagar o compromisso.";
 const END_ERROR = "Não foi possível encerrar a recorrência.";
 const FORECAST_ERROR = "Não foi possível prever o mês.";
+const EDIT_ERROR = "Não foi possível editar o compromisso.";
+const DELETE_ERROR = "Não foi possível apagar o compromisso.";
+const PAID_EDIT_ERROR =
+  "Não é possível alterar um compromisso pago. Edite ou apague o lançamento do pagamento.";
+const PAID_DELETE_ERROR =
+  "Não é possível apagar um compromisso pago. Apague o lançamento do pagamento.";
+const RECURRING_DUE_ERROR =
+  "Não é possível alterar o vencimento de um compromisso recorrente.";
 
 export type ToolResult = {
   isError?: true;
@@ -106,6 +119,26 @@ export type PayLoader = (query: {
   data: string;
   descricao: string;
 }>;
+
+export type StoredCommitment = {
+  id: string;
+  origem: "parcela" | "avulso" | "recorrente";
+  descricao: string;
+  amountCents: bigint;
+  vencimento: string;
+  status: "aberto" | "pago" | "cancelado";
+};
+
+export type UpdateCommitmentLoader = (query: {
+  ownerKey: string;
+  id: string;
+  patch: CommitmentPatch;
+}) => Promise<StoredCommitment>;
+
+export type DeleteCommitmentLoader = (query: {
+  ownerKey: string;
+  id: string;
+}) => Promise<StoredCommitment>;
 
 export async function cadastrarParcelamento(input: {
   ownerKey: string;
@@ -258,6 +291,48 @@ export async function preverMes(input: {
   }
 }
 
+export async function editarCompromisso(input: {
+  ownerKey: string;
+  args: CommitmentEditInput;
+  load: UpdateCommitmentLoader;
+}): Promise<ToolResult> {
+  const parsed = parseCommitmentEdit(input.args);
+  if (!parsed.ok) return fail(parsed.message);
+
+  try {
+    const updated = await input.load({
+      ownerKey: input.ownerKey,
+      id: parsed.id,
+      patch: parsed.patch,
+    });
+    return ok(formatCommitment(updated));
+  } catch (error) {
+    return fail(commitmentMutationError(error, EDIT_ERROR, [
+      PAID_EDIT_ERROR,
+      RECURRING_DUE_ERROR,
+    ]));
+  }
+}
+
+export async function deletarCompromisso(input: {
+  ownerKey: string;
+  args: CommitmentIdInput;
+  load: DeleteCommitmentLoader;
+}): Promise<ToolResult> {
+  const parsed = parseCommitmentId(input.args);
+  if (!parsed.ok) return fail(parsed.message);
+
+  try {
+    const deleted = await input.load({
+      ownerKey: input.ownerKey,
+      id: parsed.id,
+    });
+    return ok(formatCommitment(deleted));
+  } catch (error) {
+    return fail(commitmentMutationError(error, DELETE_ERROR, [PAID_DELETE_ERROR]));
+  }
+}
+
 export async function pagarCompromisso(input: {
   ownerKey: string;
   args: PayInput;
@@ -298,6 +373,28 @@ function formatForecastItem(row: ForecastCommitment) {
     parcela: row.installmentNumber,
     quantidade: row.installmentCount,
   };
+}
+
+function formatCommitment(row: StoredCommitment) {
+  return {
+    id: row.id,
+    origem: row.origem,
+    descricao: row.descricao,
+    valor: formatAmount(row.amountCents),
+    vencimento: row.vencimento,
+    status: row.status,
+  };
+}
+
+function commitmentMutationError(
+  error: unknown,
+  fallback: string,
+  allowed: string[],
+): string {
+  if (error instanceof Error && allowed.includes(error.message)) {
+    return error.message;
+  }
+  return fallback;
 }
 
 function ok(body: unknown): ToolResult {
