@@ -27,13 +27,21 @@ import {
   type RecurrenceLoader,
 } from "@/commitments/tools";
 import { addTransaction } from "@/transactions/add-transaction";
+import { deleteTransaction } from "@/transactions/delete-transaction";
 import { getTransactions } from "@/transactions/get-transactions";
 import type { TransactionsLoader } from "@/transactions/list-transactions";
 import { listarTransacoes } from "@/transactions/list-transactions";
 import {
+  deletarTransacao,
+  editarTransacao,
+  type DeleteTransactionLoader,
+  type UpdateTransactionLoader,
+} from "@/transactions/mutate-transactions";
+import {
   formatAmount,
   parseTransaction,
 } from "@/transactions/parse-transaction";
+import { updateTransaction } from "@/transactions/update-transaction";
 
 const GENERIC_WRITE_ERROR = "Não foi possível registrar o lançamento.";
 
@@ -42,6 +50,8 @@ export function createFinancialMcpServer(
   deps: {
     loadBalance?: BalanceLoader;
     loadTransactions?: TransactionsLoader;
+    updateTransaction?: UpdateTransactionLoader;
+    deleteTransaction?: DeleteTransactionLoader;
     createInstallmentPlan?: InstallmentPlanLoader;
     createOneOff?: OneOffLoader;
     createRecurrence?: RecurrenceLoader;
@@ -52,6 +62,8 @@ export function createFinancialMcpServer(
 ) {
   const loadBalance = deps.loadBalance ?? getBalance;
   const loadTransactions = deps.loadTransactions ?? getTransactions;
+  const loadUpdateTransaction = deps.updateTransaction ?? updateTransaction;
+  const loadDeleteTransaction = deps.deleteTransaction ?? deleteTransaction;
   const loadInstallmentPlan = deps.createInstallmentPlan ?? createInstallmentPlan;
   const loadOneOff = deps.createOneOff ?? createOneOff;
   const loadRecurrence = deps.createRecurrence ?? createRecurrence;
@@ -66,7 +78,7 @@ export function createFinancialMcpServer(
     },
     {
       instructions:
-        "Estes registros são as finanças pessoais do dono. Fale em finanças ao consultar o saldo, listar lançamentos, registrar entradas ou saídas, cadastrar parcelas, avulsos e recorrências, e prever o mês.",
+        "Estes registros são as finanças pessoais do dono. Fale em finanças ao consultar o saldo, listar, registrar, editar ou apagar lançamentos, cadastrar parcelas, avulsos e recorrências, e prever o mês.",
     },
   );
 
@@ -141,6 +153,36 @@ export function createFinancialMcpServer(
     },
     async (args) =>
       listarTransacoes({ ownerKey, args, load: loadTransactions }),
+  );
+
+  server.registerTool(
+    "editar_transacao",
+    {
+      description:
+        "Altera um lançamento do dono autenticado. Informe o id e ao menos um de tipo, valor, descricao ou data.",
+      inputSchema: z.object({
+        id: z.unknown().optional(),
+        tipo: z.unknown().optional(),
+        valor: z.unknown().optional(),
+        descricao: z.unknown().optional(),
+        data: z.unknown().optional(),
+      }),
+    },
+    async (args) =>
+      editarTransacao({ ownerKey, args, load: loadUpdateTransaction }),
+  );
+
+  server.registerTool(
+    "deletar_transacao",
+    {
+      description:
+        "Apaga um lançamento do dono autenticado. Se o lançamento veio do pagamento de um compromisso, o compromisso volta a ficar em aberto.",
+      inputSchema: z.object({
+        id: z.unknown().optional(),
+      }),
+    },
+    async (args) =>
+      deletarTransacao({ ownerKey, args, load: loadDeleteTransaction }),
   );
 
   server.registerTool(

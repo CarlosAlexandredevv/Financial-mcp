@@ -1,7 +1,12 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { formatAmount, parseTransaction } from "./parse-transaction.ts";
+import {
+  formatAmount,
+  parseTransaction,
+  parseTransactionEdit,
+  parseTransactionId,
+} from "./parse-transaction.ts";
 
 const nowBeforeMidnightInSaoPaulo = new Date("2026-09-26T02:30:00.000Z");
 
@@ -97,4 +102,64 @@ test("aceita descrição de 280 caracteres depois do trim", () => {
     data: "2026-09-26",
   });
   assert.equal(result.ok && result.transaction.descricao.length, 280);
+});
+
+const transactionId = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+
+test("id de lançamento exige uuid", () => {
+  assert.deepEqual(parseTransactionId({ id: transactionId }), {
+    ok: true,
+    id: transactionId,
+  });
+  assert.deepEqual(parseTransactionId({ id: "x" }), {
+    ok: false,
+    message: "id deve ser um uuid.",
+  });
+  assert.deepEqual(parseTransactionId({}), {
+    ok: false,
+    message: "id deve ser um uuid.",
+  });
+});
+
+test("edição aceita um recorte parcial e ignora campo vazio", () => {
+  assert.deepEqual(
+    parseTransactionEdit({
+      id: transactionId,
+      valor: "12.50",
+      descricao: " padaria ",
+      data: "",
+    }),
+    {
+      ok: true,
+      id: transactionId,
+      patch: { amountCents: 1250n, descricao: "padaria" },
+    },
+  );
+});
+
+test("edição exige ao menos um campo e rejeita valores inválidos", () => {
+  assert.deepEqual(parseTransactionEdit({ id: transactionId }), {
+    ok: false,
+    message: "informe ao menos um campo para editar.",
+  });
+  assert.deepEqual(parseTransactionEdit({ id: "x", valor: "1" }), {
+    ok: false,
+    message: "id deve ser um uuid.",
+  });
+  assert.deepEqual(parseTransactionEdit({ id: transactionId, tipo: "despesa" }), {
+    ok: false,
+    message: "tipo deve ser entrada ou saida.",
+  });
+  assert.deepEqual(parseTransactionEdit({ id: transactionId, valor: "0" }), {
+    ok: false,
+    message: "valor deve ser positivo, finito e ter no máximo duas casas decimais.",
+  });
+  assert.deepEqual(parseTransactionEdit({ id: transactionId, data: "2026-02-31" }), {
+    ok: false,
+    message: "data deve estar no formato YYYY-MM-DD e ser um dia válido.",
+  });
+  assert.deepEqual(parseTransactionEdit({ id: transactionId, descricao: "  " }), {
+    ok: false,
+    message: "descricao deve ter de 1 a 280 caracteres.",
+  });
 });
