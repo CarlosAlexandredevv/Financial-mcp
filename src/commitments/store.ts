@@ -23,6 +23,14 @@ const CREATE_ERROR = "Não foi possível cadastrar o compromisso.";
 const PAY_ERROR = "Não foi possível pagar o compromisso.";
 const END_ERROR = "Não foi possível encerrar a recorrência.";
 const FORECAST_ERROR = "Não foi possível prever o mês.";
+const EDIT_ERROR = "Não foi possível editar o compromisso.";
+const DELETE_ERROR = "Não foi possível apagar o compromisso.";
+const PAID_EDIT_ERROR =
+  "Não é possível alterar um compromisso pago. Edite ou apague o lançamento do pagamento.";
+const PAID_DELETE_ERROR =
+  "Não é possível apagar um compromisso pago. Apague o lançamento do pagamento.";
+const RECURRING_DUE_ERROR =
+  "Não é possível alterar o vencimento de um compromisso recorrente.";
 
 export type InstallmentPlanWrite = {
   descricao: string;
@@ -55,6 +63,21 @@ export type CreatedInstallment = {
   parcela: number;
   amountCents: bigint;
   vencimento: string;
+};
+
+export type CommitmentPatch = {
+  descricao?: string;
+  amountCents?: bigint;
+  vencimento?: string;
+};
+
+export type StoredCommitment = {
+  id: string;
+  origem: "parcela" | "avulso" | "recorrente";
+  descricao: string;
+  amountCents: bigint;
+  vencimento: string;
+  status: "aberto" | "pago" | "cancelado";
 };
 
 export async function createInstallmentPlan(input: {
@@ -147,6 +170,149 @@ export async function createOneOff(input: {
   } catch (error) {
     if (error instanceof Error && error.message === CREATE_ERROR) throw error;
     throw new Error(CREATE_ERROR);
+  }
+}
+
+export async function updateCommitment(input: {
+  ownerKey: string;
+  id: string;
+  patch: CommitmentPatch;
+}): Promise<StoredCommitment> {
+  try {
+    return await withTransaction(async (tx) => {
+      const currentRows = await tx
+        .select({
+          id: commitments.id,
+          origem: commitments.origin,
+          descricao: commitments.description,
+          amountCents: commitments.amountCents,
+          vencimento: commitments.dueOn,
+          status: commitments.status,
+        })
+        .from(commitments)
+        .where(
+          and(
+            eq(commitments.id, input.id),
+            eq(commitments.ownerKey, input.ownerKey),
+          ),
+        )
+        .limit(1);
+
+      const current = currentRows[0];
+      if (!current) throw new Error(EDIT_ERROR);
+      if (current.status === "pago") throw new Error(PAID_EDIT_ERROR);
+      if (current.status !== "aberto") throw new Error(EDIT_ERROR);
+      if (current.origem === "recorrente" && input.patch.vencimento !== undefined) {
+        throw new Error(RECURRING_DUE_ERROR);
+      }
+
+      const next: StoredCommitment = {
+        id: current.id,
+        origem: current.origem,
+        descricao: input.patch.descricao ?? current.descricao,
+        amountCents: input.patch.amountCents ?? current.amountCents,
+        vencimento: input.patch.vencimento ?? current.vencimento,
+        status: "aberto",
+      };
+
+      const updated = await tx
+        .update(commitments)
+        .set({
+          description: next.descricao,
+          amountCents: next.amountCents,
+          dueOn: next.vencimento,
+        })
+        .where(
+          and(
+            eq(commitments.id, input.id),
+            eq(commitments.ownerKey, input.ownerKey),
+            eq(commitments.status, "aberto"),
+          ),
+        )
+        .returning({ id: commitments.id });
+
+      if (!updated[0]) throw new Error(EDIT_ERROR);
+      return next;
+    });
+  } catch (error) {
+    if (
+      error instanceof Error &&
+      (error.message === EDIT_ERROR ||
+        error.message === PAID_EDIT_ERROR ||
+        error.message === RECURRING_DUE_ERROR)
+    ) {
+      throw error;
+    }
+    throw new Error(EDIT_ERROR);
+  }
+}
+
+export async function deleteCommitment(input: {
+  ownerKey: string;
+  id: string;
+}): Promise<StoredCommitment> {
+  try {
+    return await withTransaction(async (tx) => {
+      const currentRows = await tx
+        .select({
+          id: commitments.id,
+          origem: commitments.origin,
+          descricao: commitments.description,
+          amountCents: commitments.amountCents,
+          vencimento: commitments.dueOn,
+          status: commitments.status,
+        })
+        .from(commitments)
+        .where(
+          and(
+            eq(commitments.id, input.id),
+            eq(commitments.ownerKey, input.ownerKey),
+          ),
+        )
+        .limit(1);
+
+      const current = currentRows[0];
+      if (!current) throw new Error(DELETE_ERROR);
+      if (current.status === "pago") throw new Error(PAID_DELETE_ERROR);
+      if (current.status !== "aberto") throw new Error(DELETE_ERROR);
+
+      if (current.origem === "recorrente") {
+        const cancelled = await tx
+          .update(commitments)
+          .set({ status: "cancelado" })
+          .where(
+            and(
+              eq(commitments.id, input.id),
+              eq(commitments.ownerKey, input.ownerKey),
+              eq(commitments.status, "aberto"),
+            ),
+          )
+          .returning({ id: commitments.id });
+        if (!cancelled[0]) throw new Error(DELETE_ERROR);
+        return { ...current, status: "cancelado" };
+      }
+
+      const deleted = await tx
+        .delete(commitments)
+        .where(
+          and(
+            eq(commitments.id, input.id),
+            eq(commitments.ownerKey, input.ownerKey),
+            eq(commitments.status, "aberto"),
+          ),
+        )
+        .returning({ id: commitments.id });
+      if (!deleted[0]) throw new Error(DELETE_ERROR);
+      return current;
+    });
+  } catch (error) {
+    if (
+      error instanceof Error &&
+      (error.message === DELETE_ERROR || error.message === PAID_DELETE_ERROR)
+    ) {
+      throw error;
+    }
+    throw new Error(DELETE_ERROR);
   }
 }
 

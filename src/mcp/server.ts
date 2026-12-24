@@ -8,23 +8,29 @@ import {
   createInstallmentPlan,
   createOneOff,
   createRecurrence,
+  deleteCommitment,
   endRecurrence,
   forecastMonth,
   payCommitment,
+  updateCommitment,
 } from "@/commitments/store";
 import {
   cadastrarCompromisso,
   cadastrarParcelamento,
   cadastrarRecorrencia,
+  deletarCompromisso,
+  editarCompromisso,
   encerrarRecorrencia,
   pagarCompromisso,
   preverMes,
+  type DeleteCommitmentLoader,
   type EndRecurrenceLoader,
   type ForecastLoader,
   type InstallmentPlanLoader,
   type OneOffLoader,
   type PayLoader,
   type RecurrenceLoader,
+  type UpdateCommitmentLoader,
 } from "@/commitments/tools";
 import { addTransaction } from "@/transactions/add-transaction";
 import { deleteTransaction } from "@/transactions/delete-transaction";
@@ -58,6 +64,8 @@ export function createFinancialMcpServer(
     endRecurrence?: EndRecurrenceLoader;
     forecastMonth?: ForecastLoader;
     payCommitment?: PayLoader;
+    updateCommitment?: UpdateCommitmentLoader;
+    deleteCommitment?: DeleteCommitmentLoader;
   } = {},
 ) {
   const loadBalance = deps.loadBalance ?? getBalance;
@@ -70,6 +78,8 @@ export function createFinancialMcpServer(
   const loadEndRecurrence = deps.endRecurrence ?? endRecurrence;
   const loadForecast = deps.forecastMonth ?? forecastMonth;
   const loadPay = deps.payCommitment ?? payCommitment;
+  const loadUpdateCommitment = deps.updateCommitment ?? updateCommitment;
+  const loadDeleteCommitment = deps.deleteCommitment ?? deleteCommitment;
   const server = new McpServer(
     {
       name: "financial-mcp",
@@ -78,7 +88,7 @@ export function createFinancialMcpServer(
     },
     {
       instructions:
-        "Estes registros são as finanças pessoais do dono. Fale em finanças ao consultar o saldo, listar, registrar, editar ou apagar lançamentos, cadastrar parcelas, avulsos e recorrências, e prever o mês.",
+        "Estes registros são as finanças pessoais do dono. Fale em finanças ao consultar o saldo, listar, registrar, editar ou apagar lançamentos, cadastrar, editar ou apagar compromissos, cadastrar parcelas e recorrências, e prever o mês.",
     },
   );
 
@@ -268,6 +278,35 @@ export function createFinancialMcpServer(
       }),
     },
     async (args) => pagarCompromisso({ ownerKey, args, load: loadPay }),
+  );
+
+  server.registerTool(
+    "editar_compromisso",
+    {
+      description:
+        "Altera um compromisso em aberto do dono autenticado. Informe o id e ao menos um de descricao, valor ou vencimento. Compromisso recorrente não troca o vencimento.",
+      inputSchema: z.object({
+        id: z.unknown().optional(),
+        descricao: z.unknown().optional(),
+        valor: z.unknown().optional(),
+        vencimento: z.unknown().optional(),
+      }),
+    },
+    async (args) =>
+      editarCompromisso({ ownerKey, args, load: loadUpdateCommitment }),
+  );
+
+  server.registerTool(
+    "deletar_compromisso",
+    {
+      description:
+        "Apaga um compromisso em aberto do dono autenticado. Recorrente cancelado não volta a ser gerado naquele vencimento. Compromisso pago exige apagar o lançamento do pagamento.",
+      inputSchema: z.object({
+        id: z.unknown().optional(),
+      }),
+    },
+    async (args) =>
+      deletarCompromisso({ ownerKey, args, load: loadDeleteCommitment }),
   );
 
   return server;

@@ -22,6 +22,13 @@
       "when": 1798064483234,
       "tag": "0002_legal_bruce_banner",
       "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "7",
+      "when": 1798073481512,
+      "tag": "0003_flippant_the_santerians",
+      "breakpoints": true
     }
   ]
 }
